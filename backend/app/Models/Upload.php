@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Storage;
 
 class Upload extends Model
 {
@@ -12,9 +13,9 @@ class Upload extends Model
     // Adds "url" to every JSON response
     protected $appends = ['url'];
 
-    // Builds the public file address from the stored path
+    // Builds the public file address on whichever disk is active (local folder or bucket)
     public function getUrlAttribute(): string
     {
-        return asset('storage/' . $this->path);
+        return Storage::disk(config('filesystems.default'))->url($this->path);
     }
 }

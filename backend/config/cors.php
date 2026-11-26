@@ -19,7 +19,9 @@ return [
 
     'allowed_methods' => ['*'], // Allow GET, POST, DELETE, etc.
 
-    'allowed_origins' => ['http://localhost:3000'], // Only our Next.js site may call us
+    // 'allowed_origins' => ['http://localhost:3000'], // Only our Next.js site may call us
+
+    'allowed_origins' => ['https://yusufied.online', 'https://www.yusufied.online', 'http://localhost:3000'], // Sites allowed to call the API
 
     'allowed_headers' => ['*'], // Allow any request headers
 

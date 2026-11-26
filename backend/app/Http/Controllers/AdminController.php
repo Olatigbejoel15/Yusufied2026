@@ -41,7 +41,7 @@ class AdminController extends Controller
     // DELETE /api/admin/uploads/{upload}: removes the file and its record
     public function destroyUpload(Upload $upload): JsonResponse
     {
-        Storage::disk('public')->delete($upload->path); // Delete the file from storage
+        Storage::disk(config('filesystems.default'))->delete($upload->path); // Delete the file from the active disk
         $upload->delete(); // Delete the database row
         return response()->json(['ok' => true]);
     }
