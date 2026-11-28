@@ -2,9 +2,44 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { getCode } from "../../lib/access"; // Reads the saved access code
+import { apiFetch, getCode } from "../../lib/access"; // Talks to Laravel and adds the saved access code
 
-const API = process.env.NEXT_PUBLIC_API_URL; // Laravel API address from .env.local
+const API = process.env.NEXT_PUBLIC_API_URL; // Laravel API address (empty until the backend is connected)
+const PARALLEL = 3; // How many files upload at the same time
+
+// Sends a file straight to the storage bucket and reports progress (percent)
+function putToBucket(url, contentType, file, onProgress) {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest(); // XHR can report upload progress, fetch can't
+    xhr.open("PUT", url); // The signed link accepts a PUT
+    xhr.setRequestHeader("Content-Type", contentType); // Must match what Laravel signed
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); // Percent sent so far
+    };
+    xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300); // 2xx means the bucket accepted it
+    xhr.onerror = () => resolve(false); // Network failure
+    xhr.send(file); // Start the upload
+  });
+}
+
+// Fallback used when Laravel stores files on its own disk (local testing)
+function postThroughLaravel(file, name, onProgress) {
+  return new Promise((resolve) => {
+    const form = new FormData(); // Builds the multipart form Laravel expects
+    form.append("guest_name", name);
+    form.append("files[]", file);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API}/uploads`);
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.setRequestHeader("X-Access-Code", getCode()); // Proves the guest has the code
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+    };
+    xhr.onload = () => resolve(xhr.status === 201); // 201 means saved
+    xhr.onerror = () => resolve(false);
+    xhr.send(form);
+  });
+}
 
 export default function UploadPage() {
   const [name, setName] = useState(""); // Guest's name
@@ -19,63 +54,90 @@ export default function UploadPage() {
   // Runs when the guest picks files
   function handlePick(e) {
     const files = Array.from(e.target.files); // Turn the FileList into a normal array
-    setItems(files.map((file) => ({ file, progress: 0, status: "waiting" }))); // Every file starts at 0%
+    setItems(files.map((file) => ({ file, progress: 0, status: "waiting", message: "", key: null, final: false })));
   }
 
-  // Sends one file to Laravel and tracks its progress
-  function uploadOne(item, index) {
-    return new Promise((resolve) => {
-      const form = new FormData(); // Builds the multipart form Laravel expects
-      form.append("guest_name", name); // Guest's name
-      form.append("files[]", item.file); // The file itself
+  // Uploads one file in three steps: get a signed link, send to the bucket, record it
+  async function uploadOne(item, index) {
+    update(index, { status: "uploading", progress: 0, message: "" });
+    try {
+      let key = item.key; // Already set if the file reached the bucket in an earlier attempt
 
-      const xhr = new XMLHttpRequest(); // XHR reports upload progress, fetch can't
-      xhr.open("POST", `${API}/uploads`); // POST to the Laravel route
-      xhr.setRequestHeader("Accept", "application/json"); // Ask for JSON errors
-      xhr.setRequestHeader("X-Access-Code", getCode()); // Proves the guest has the code
+      if (!key) {
+        // Step 1: ask Laravel for a signed upload link
+        const prep = await apiFetch("/uploads/prepare", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filename: item.file.name, size: item.file.size }),
+        });
 
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) {
-          update(index, { progress: Math.round((e.loaded / e.total) * 100) }); // Percent sent so far
+        if (prep.status === 403) {
+          update(index, { status: "error", message: "The wedding code is no longer valid. Please refresh the page." });
+          return;
         }
-      };
+        if (prep.status === 422) {
+          const j = await prep.json();
+          update(index, { status: "error", final: true, message: j.message || "This file cannot be uploaded." }); // Do not retry
+          return;
+        }
+        if (!prep.ok) throw new Error("prepare failed");
 
-      xhr.onload = () => {
-        // 201 means Laravel saved the file
-        update(index, xhr.status === 201 ? { status: "done", progress: 100 } : { status: "error" });
-        resolve(); // Move on to the next file
-      };
+        const info = await prep.json();
 
-      xhr.onerror = () => {
-        update(index, { status: "error" }); // Network failure
-        resolve();
-      };
+        if (info.mode === "server") {
+          // Laravel is using its own disk: send the file through Laravel instead
+          const ok = await postThroughLaravel(item.file, name, (p) => update(index, { progress: p }));
+          update(index, ok ? { status: "done", progress: 100 } : { status: "error", message: "Upload failed. Tap Upload to retry." });
+          return;
+        }
 
-      xhr.send(form); // Start the upload
-    });
+        // Step 2: send the file straight to the bucket
+        const sent = await putToBucket(info.url, info.content_type, item.file, (p) => update(index, { progress: p }));
+        if (!sent) throw new Error("bucket upload failed");
+        key = info.key;
+        update(index, { key, progress: 100 }); // Remember it, so a retry skips the upload
+      }
+
+      // Step 3: tell Laravel the file arrived, so it appears in the gallery
+      const done = await apiFetch("/uploads/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, guest_name: name, original_name: item.file.name }),
+      });
+      if (!done.ok) throw new Error("complete failed");
+
+      update(index, { status: "done", progress: 100 });
+    } catch (e) {
+      update(index, { status: "error", message: "Upload failed. Tap Upload to retry." }); // Retry keeps the same key
+    }
   }
 
-  // Uploads all picked files one after another
+  // Uploads everything that is not finished, a few files at a time
   async function handleUpload() {
     setBusy(true);
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].status === "done") continue; // Skip files already uploaded
-      update(i, { status: "uploading" });
-      await uploadOne(items[i], i); // Wait for this file before starting the next
-    }
+    const queue = items.map((_, i) => i).filter((i) => items[i].status !== "done" && !items[i].final); // Files still to do
+    const workers = Array.from({ length: PARALLEL }, async () => {
+      while (queue.length > 0) {
+        const index = queue.shift(); // Take the next file
+        await uploadOne(items[index], index);
+      }
+    });
+    await Promise.all(workers); // Wait until every worker is finished
     setBusy(false);
   }
 
-  const allDone = items.length > 0 && items.every((it) => it.status === "done"); // True when everything uploaded
+  const doneCount = items.filter((it) => it.status === "done").length; // Files uploaded so far
+  const allDone = items.length > 0 && doneCount === items.length; // True when everything uploaded
+
   // Until the API address is set on the live site, show a friendly notice instead of a broken form
-    if (!API) {
+  if (!API) {
     return (
-        <main className="px-4 py-16 text-center">
+      <main className="px-4 py-16 text-center">
         <h1 className="font-display text-4xl">Uploads open soon</h1>
         <p className="mt-4 text-ink/70">Photo uploads will open on the wedding day. Please check back then.</p>
-        </main>
+      </main>
     );
-    }
+  }
 
   return (
     <main className="px-4 py-10">
@@ -83,9 +145,7 @@ export default function UploadPage() {
         <p className="text-center text-xs uppercase tracking-[0.3em] text-gold">Guest uploads</p>
         <h1 className="mt-2 text-center font-display text-4xl sm:text-5xl">Share your memories</h1>
         <div className="mx-auto my-5 h-px w-16 bg-gold" />
-        <p className="text-center text-ink/70">
-          Add the photos and videos you took at the wedding.
-        </p>
+        <p className="text-center text-ink/70">Add the photos and videos you took at the wedding.</p>
 
         {/* White card holding the whole form */}
         <div className="mt-8 rounded-2xl border border-gold/20 bg-white p-5 shadow-sm">
@@ -101,18 +161,11 @@ export default function UploadPage() {
 
           {/* The whole box is a label, so tapping it opens the phone's file picker */}
           <label className="mt-5 block cursor-pointer rounded-xl border-2 border-dashed border-gold/40 bg-blush/40 px-4 py-8 text-center transition hover:bg-blush/70">
-            {/* Simple upload icon */}
             <svg className="mx-auto h-8 w-8 text-gold" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
             </svg>
             <span className="mt-2 block font-medium">Tap to choose photos or videos</span>
-            <input
-              type="file"
-              multiple
-              accept="image/*,video/*"
-              onChange={handlePick}
-              className="hidden"
-            />
+            <input type="file" multiple accept="image/*,video/*" onChange={handlePick} className="hidden" />
           </label>
 
           {/* One row per picked file, with a progress bar */}
@@ -136,9 +189,17 @@ export default function UploadPage() {
                     style={{ width: `${it.progress}%` }} // Bar width follows progress
                   />
                 </div>
+                {it.status === "error" && it.message && <p className="mt-2 text-xs text-red-600">{it.message}</p>}
               </li>
             ))}
           </ul>
+
+          {items.length > 0 && (
+            <p className="mt-3 text-center text-xs text-ink/60">
+              {doneCount} of {items.length} uploaded
+              {busy && ". Please keep this page open until it finishes."}
+            </p>
+          )}
 
           {allDone && (
             <p className="mt-4 text-center font-medium text-sage">
