@@ -269,10 +269,16 @@ function Dashboard({ onLogout }) {
             {data.data.map((it) => (
               <div key={it.id} className="overflow-hidden rounded-xl border border-gold/20 bg-white shadow-sm">
                 {it.type === "video" ? (
-                  <video src={`${it.url}#t=0.1`} controls preload="metadata" className="aspect-square w-full object-cover" />
+                  <video
+                    src={`${it.url}#t=0.1`}
+                    poster={it.thumb_url || undefined} // Shows the preview picture until played
+                    controls
+                    preload="metadata"
+                    className="aspect-square w-full object-cover"
+                  />
                 ) : (
                   <a href={it.url} target="_blank" rel="noreferrer">
-                    <img src={it.url} alt="" loading="lazy" className="aspect-square w-full object-cover" />
+                    <img src={it.thumb_url || it.url} alt="" loading="lazy" className="aspect-square w-full object-cover" />
                   </a>
                 )}
                 <div className="flex items-center justify-between gap-2 p-3 text-xs text-ink/70">
@@ -332,11 +338,14 @@ function Dashboard({ onLogout }) {
           >
             {/* Preview of what is about to be deleted */}
             {kind === "photo" && (
-              <img src={toDelete.url} alt="" className="mx-auto mb-4 h-32 w-32 rounded-lg object-cover" />
+              <img src={toDelete.thumb_url || toDelete.url} alt="" className="mx-auto mb-4 h-32 w-32 rounded-lg object-cover" />
             )}
-            {kind === "video" && (
-              <video src={`${toDelete.url}#t=0.1`} preload="metadata" muted className="mx-auto mb-4 h-32 w-32 rounded-lg object-cover" />
-            )}
+            {kind === "video" &&
+              (toDelete.thumb_url ? (
+                <img src={toDelete.thumb_url} alt="" className="mx-auto mb-4 h-32 w-32 rounded-lg object-cover" />
+              ) : (
+                <video src={`${toDelete.url}#t=0.1`} preload="metadata" muted className="mx-auto mb-4 h-32 w-32 rounded-lg object-cover" />
+              ))}
             {kind === "message" && (
               <p className="mb-4 line-clamp-4 whitespace-pre-line rounded-lg bg-cream px-4 py-3 text-sm italic text-ink/70">
                 {toDelete.body}

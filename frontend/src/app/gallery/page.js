@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { apiFetch } from "../../lib/access"; // Adds the access code to requests
+import { apiFetch } from "../../lib/access"; // Talks to Laravel (reading is public, the code is optional)
 
-const API = process.env.NEXT_PUBLIC_API_URL; // Laravel API address from .env.local
+const API = process.env.NEXT_PUBLIC_API_URL; // Laravel API address (empty until the backend is connected)
 
 export default function GalleryPage() {
   const [items, setItems] = useState([]); // All uploads loaded so far
@@ -13,12 +13,13 @@ export default function GalleryPage() {
   const [loading, setLoading] = useState(true); // True until the first load finishes
   const [loadingMore, setLoadingMore] = useState(false); // True while the next batch is loading
   const [total, setTotal] = useState(0); // Total uploads on the server
+  const [playing, setPlaying] = useState(null); // Id of the video being played right now
   const sentinel = useRef(null); // Invisible marker near the bottom of the grid
 
   // Fetches one page of uploads from Laravel
-   // Fetches one page of uploads from Laravel
   async function fetchPage(p) {
-    const res = await apiFetch(`/uploads?page=${p}`); // The code header is added automatically
+    const res = await apiFetch(`/uploads?page=${p}`); // The code header is added automatically if saved
+    if (!res.ok) throw new Error("request failed"); // The callers below catch this
     return res.json();
   }
 
@@ -119,22 +120,26 @@ export default function GalleryPage() {
         {/* Grid: 2 columns on phones, 3 on tablets, 4 on large screens */}
         <div className="mt-8 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
           {items.map((it) => (
-            <div
-              key={it.id}
-              className="group relative overflow-hidden rounded-xl bg-blush shadow-sm transition hover:shadow-lg"
-            >
+            <div key={it.id} className="group relative overflow-hidden rounded-xl bg-blush shadow-sm transition hover:shadow-lg">
               {it.type === "video" ? (
-                <video
-                  src={`${it.url}#t=0.1`} // #t=0.1 makes phones show a preview frame
-                  controls
-                  preload="metadata" // Load only the first bit, not the whole video
-                  className="aspect-square w-full object-cover"
-                />
+                playing === it.id ? (
+                  // Video plays only after a tap, so nothing heavy loads on its own
+                  <video src={it.url} controls autoPlay playsInline className="aspect-square w-full bg-black object-contain" />
+                ) : (
+                  <button onClick={() => setPlaying(it.id)} aria-label="Play video" className="relative block aspect-square w-full bg-ink/80">
+                    {it.thumb_url && (
+                      <img src={it.thumb_url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+                    )}
+                    <span className="absolute inset-0 flex items-center justify-center">
+                      <span className="flex h-14 w-14 items-center justify-center rounded-full bg-black/55 text-2xl text-white">▶</span>
+                    </span>
+                  </button>
+                )
               ) : (
                 <a href={it.url} target="_blank" rel="noreferrer">
-                  {/* Plain img tag: simpler than next/image for files on another server */}
+                  {/* Small preview in the grid, the full photo opens on tap */}
                   <img
-                    src={it.url}
+                    src={it.thumb_url || it.url}
                     alt={it.guest_name ? `Photo by ${it.guest_name}` : "Wedding photo"}
                     loading="lazy" // Only load photos as they scroll into view
                     className="aspect-square w-full object-cover transition duration-500 group-hover:scale-105"

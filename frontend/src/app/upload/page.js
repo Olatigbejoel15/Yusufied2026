@@ -6,6 +6,7 @@ import { apiFetch, getCode } from "../../lib/access"; // Talks to Laravel and ad
 
 const API = process.env.NEXT_PUBLIC_API_URL; // Laravel API address (empty until the backend is connected)
 const PARALLEL = 3; // How many files upload at the same time
+const THUMB_SIZE = 600; // Longest side of the preview in pixels
 
 // Sends a file straight to the storage bucket and reports progress (percent)
 function putToBucket(url, contentType, file, onProgress) {
@@ -41,6 +42,55 @@ function postThroughLaravel(file, name, onProgress) {
   });
 }
 
+// Shrinks a picture (photo or video frame) into a small JPEG, or null if it cannot
+function drawThumb(source, width, height) {
+  if (!width || !height) return Promise.resolve(null); // Nothing to draw
+  const scale = Math.min(1, THUMB_SIZE / Math.max(width, height)); // Shrink only, never enlarge
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height); // Paint the shrunk picture
+  return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.75)); // JPEG at 75% quality
+}
+
+// Makes a small preview for a photo or a video, or null if the browser cannot
+async function makeThumbnail(file) {
+  try {
+    if (file.type.startsWith("image/")) {
+      let bitmap;
+      try {
+        bitmap = await createImageBitmap(file, { imageOrientation: "from-image" }); // Decode and fix rotation
+      } catch (e) {
+        bitmap = await createImageBitmap(file); // Older browsers
+      }
+      const blob = await drawThumb(bitmap, bitmap.width, bitmap.height);
+      bitmap.close();
+      return blob;
+    }
+    if (file.type.startsWith("video/")) {
+      return await new Promise((resolve) => {
+        const video = document.createElement("video");
+        const url = URL.createObjectURL(file); // Local address for the chosen file
+        const finish = (blob) => { URL.revokeObjectURL(url); resolve(blob); }; // Always free the address
+        const timer = setTimeout(() => finish(null), 10000); // Give up after 10 seconds
+        video.muted = true;
+        video.playsInline = true; // Needed on iPhones
+        video.preload = "metadata";
+        video.onloadeddata = () => { video.currentTime = Math.min(1, (video.duration || 1) / 2); }; // Jump about 1 second in
+        video.onseeked = async () => {
+          clearTimeout(timer);
+          finish(await drawThumb(video, video.videoWidth, video.videoHeight)); // Grab that frame
+        };
+        video.onerror = () => { clearTimeout(timer); finish(null); };
+        video.src = url;
+      });
+    }
+  } catch (e) {
+    // Some formats (like iPhone HEIC photos in Chrome) cannot be decoded: no preview, the upload still works
+  }
+  return null;
+}
+
 export default function UploadPage() {
   const [name, setName] = useState(""); // Guest's name
   const [items, setItems] = useState([]); // Picked files with progress and status
@@ -54,17 +104,18 @@ export default function UploadPage() {
   // Runs when the guest picks files
   function handlePick(e) {
     const files = Array.from(e.target.files); // Turn the FileList into a normal array
-    setItems(files.map((file) => ({ file, progress: 0, status: "waiting", message: "", key: null, final: false })));
+    setItems(files.map((file) => ({ file, progress: 0, status: "waiting", message: "", key: null, thumbKey: null, final: false })));
   }
 
-  // Uploads one file in three steps: get a signed link, send to the bucket, record it
+  // Uploads one file in steps: get signed links, send the preview and the file, record it
   async function uploadOne(item, index) {
     update(index, { status: "uploading", progress: 0, message: "" });
     try {
       let key = item.key; // Already set if the file reached the bucket in an earlier attempt
+      let thumbKey = item.thumbKey || null; // Same for its preview
 
       if (!key) {
-        // Step 1: ask Laravel for a signed upload link
+        // Step 1: ask Laravel for signed upload links
         const prep = await apiFetch("/uploads/prepare", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -91,24 +142,31 @@ export default function UploadPage() {
           return;
         }
 
-        // Step 2: send the file straight to the bucket
+        // Step 2a: make a small preview and send it first (a failure here never stops the upload)
+        const thumb = await makeThumbnail(item.file);
+        if (thumb && info.thumb_url) {
+          const thumbSent = await putToBucket(info.thumb_url, "image/jpeg", thumb, () => {});
+          if (thumbSent) thumbKey = info.thumb_key; // Remember it was sent
+        }
+
+        // Step 2b: send the file itself straight to the bucket
         const sent = await putToBucket(info.url, info.content_type, item.file, (p) => update(index, { progress: p }));
         if (!sent) throw new Error("bucket upload failed");
         key = info.key;
-        update(index, { key, progress: 100 }); // Remember it, so a retry skips the upload
+        update(index, { key, thumbKey, progress: 100 }); // Remember both, so a retry skips the uploads
       }
 
       // Step 3: tell Laravel the file arrived, so it appears in the gallery
       const done = await apiFetch("/uploads/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key, guest_name: name, original_name: item.file.name }),
+        body: JSON.stringify({ key, thumb_key: thumbKey, guest_name: name, original_name: item.file.name }),
       });
       if (!done.ok) throw new Error("complete failed");
 
       update(index, { status: "done", progress: 100 });
     } catch (e) {
-      update(index, { status: "error", message: "Upload failed. Tap Upload to retry." }); // Retry keeps the same key
+      update(index, { status: "error", message: "Upload failed. Tap Upload to retry." }); // Retry keeps the same keys
     }
   }
 

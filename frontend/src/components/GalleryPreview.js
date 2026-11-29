@@ -2,18 +2,20 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { apiFetch } from "../lib/access";
+import { apiFetch } from "../lib/access"; // Talks to Laravel (reading is public)
 
-const API = process.env.NEXT_PUBLIC_API_URL; // Laravel API address from .env.local
+const API = process.env.NEXT_PUBLIC_API_URL; // Laravel API address (empty until the backend is connected)
 
 export default function GalleryPreview() {
   const [photos, setPhotos] = useState([]); // Latest photos to show
 
   useEffect(() => {
+    if (!API) return; // No backend connected yet, so there is nothing to load
+
     async function load() {
       try {
-                const res = await apiFetch("/uploads?page=1"); // Sends the code if the visitor has one
-        if (!res.ok) return; // No valid code yet: show no photos on the public page
+        const res = await apiFetch("/uploads?page=1"); // The newest uploads
+        if (!res.ok) return; // The page still works without photos
         const json = await res.json();
         setPhotos(json.data.filter((i) => i.type === "image").slice(0, 6)); // Newest 6 photos only
       } catch (e) {
@@ -35,7 +37,7 @@ export default function GalleryPreview() {
           {photos.map((p) => (
             <img
               key={p.id}
-              src={p.url}
+              src={p.thumb_url || p.url} // Small preview when there is one
               alt="Wedding photo"
               loading="lazy" // Load only when scrolled into view
               className="aspect-square w-full rounded-xl object-cover"
