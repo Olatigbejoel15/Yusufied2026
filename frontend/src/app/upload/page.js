@@ -67,24 +67,34 @@ async function makeThumbnail(file) {
       bitmap.close();
       return blob;
     }
-    if (file.type.startsWith("video/")) {
-      return await new Promise((resolve) => {
-        const video = document.createElement("video");
-        const url = URL.createObjectURL(file); // Local address for the chosen file
-        const finish = (blob) => { URL.revokeObjectURL(url); resolve(blob); }; // Always free the address
-        const timer = setTimeout(() => finish(null), 10000); // Give up after 10 seconds
-        video.muted = true;
-        video.playsInline = true; // Needed on iPhones
-        video.preload = "metadata";
-        video.onloadeddata = () => { video.currentTime = Math.min(1, (video.duration || 1) / 2); }; // Jump about 1 second in
-        video.onseeked = async () => {
-          clearTimeout(timer);
-          finish(await drawThumb(video, video.videoWidth, video.videoHeight)); // Grab that frame
-        };
-        video.onerror = () => { clearTimeout(timer); finish(null); };
-        video.src = url;
-      });
-    }
+        if (file.type.startsWith("video/")) {
+          return await new Promise((resolve) => {
+            const video = document.createElement("video");
+            const url = URL.createObjectURL(file); // Local address for the chosen file
+            let timer; // Declared first so finish() can always use it
+            let finished = false; // Makes sure we answer only once
+            const finish = (blob) => {
+              if (finished) return;
+              finished = true;
+              clearTimeout(timer);
+              URL.revokeObjectURL(url); // Free the address
+              resolve(blob);
+            };
+            timer = setTimeout(() => finish(null), 12000); // Give up after 12 seconds
+            video.muted = true; // Lets the browser load without a tap
+            video.playsInline = true; // Needed on iPhones
+            video.preload = "auto"; // "metadata" often never loads a picture to draw
+            video.onloadedmetadata = () => {
+              video.currentTime = Math.min(1, (video.duration || 1) / 2); // Jump about 1 second in (or the middle of a very short clip)
+            };
+            video.onseeked = async () => {
+              finish(await drawThumb(video, video.videoWidth, video.videoHeight)); // Grab that frame
+            };
+            video.onerror = () => finish(null); // Formats the browser cannot decode: no preview, the upload still works
+            video.src = url;
+            video.load(); // Starts loading (needed on some phones)
+          });
+        }
   } catch (e) {
     // Some formats (like iPhone HEIC photos in Chrome) cannot be decoded: no preview, the upload still works
   }
