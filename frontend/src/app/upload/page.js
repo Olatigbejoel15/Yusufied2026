@@ -5,7 +5,7 @@ import { useState } from "react";
 import { apiFetch, getCode } from "../../lib/access"; // Talks to Laravel and adds the saved access code
 
 const API = process.env.NEXT_PUBLIC_API_URL; // Laravel API address (empty until the backend is connected)
-const PARALLEL = 3; // How many files upload at the same time
+const PARALLEL = 2; // How many files upload at the same time
 const THUMB_SIZE = 600; // Longest side of the preview in pixels
 const MAX_BYTES = 500 * 1024 * 1024; // Must match the limit in Laravel
 
@@ -186,7 +186,7 @@ export default function UploadPage() {
       update(index, { status: "error", message: "Upload failed. Tap Upload to retry." }); // Retry keeps the same keys
     }
   }
-  
+
   // Uploads everything that is not finished, a few files at a time
   async function handleUpload() {
     setBusy(true);
@@ -221,6 +221,9 @@ export default function UploadPage() {
         <h1 className="mt-2 text-center font-display text-4xl sm:text-5xl">Share your memories</h1>
         <div className="mx-auto my-5 h-px w-16 bg-gold" />
         <p className="text-center text-ink/70">Add the photos and videos you took at the wedding.</p>
+        <p className="mt-2 text-center text-xs text-ink/50">
+          Big videos can take a few minutes, so keep this page open. You can also upload later from home on Wi-Fi.
+        </p>
 
         {/* White card holding the whole form */}
         <div className="mt-8 rounded-2xl border border-gold/20 bg-white p-5 shadow-sm">

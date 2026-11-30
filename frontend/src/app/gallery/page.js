@@ -45,6 +45,7 @@ export default function GalleryPage() {
 
     // Every 15 seconds, check page 1 for new uploads so the gallery feels live
     const timer = setInterval(async () => {
+      if (document.visibilityState !== "visible") return; // Skip when the page is in the background
       try {
         const json = await fetchPage(1);
         setTotal(json.total); // Keep the counter current
@@ -56,7 +57,7 @@ export default function GalleryPage() {
       } catch (e) {
         console.error(e); // Ignore a failed check, the next one will retry
       }
-    }, 15000);
+    }, 30000);
 
     return () => clearInterval(timer); // Stop the timer when leaving the page
   }, []);

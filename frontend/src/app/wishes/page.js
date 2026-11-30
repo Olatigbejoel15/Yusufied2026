@@ -44,6 +44,7 @@ export default function WishesPage() {
 
     // Every 20 seconds, add any new messages from other guests to the top
     const timer = setInterval(async () => {
+      if (document.visibilityState !== "visible") return; // Skip when the page is in the background
       try {
         const json = await fetchPage(1);
         setMessages((prev) => {
@@ -53,7 +54,7 @@ export default function WishesPage() {
       } catch (e) {
         console.error(e); // The next check will retry
       }
-    }, 20000);
+    }, 30000);
 
     return () => clearInterval(timer); // Stop the timer when leaving the page
   }, []);
