@@ -7,6 +7,7 @@ import { apiFetch, getCode } from "../../lib/access"; // Talks to Laravel and ad
 const API = process.env.NEXT_PUBLIC_API_URL; // Laravel API address (empty until the backend is connected)
 const PARALLEL = 3; // How many files upload at the same time
 const THUMB_SIZE = 600; // Longest side of the preview in pixels
+const MAX_BYTES = 500 * 1024 * 1024; // Must match the limit in Laravel
 
 // Sends a file straight to the storage bucket and reports progress (percent)
 function putToBucket(url, contentType, file, onProgress) {
@@ -114,7 +115,13 @@ export default function UploadPage() {
   // Runs when the guest picks files
   function handlePick(e) {
     const files = Array.from(e.target.files); // Turn the FileList into a normal array
-    setItems(files.map((file) => ({ file, progress: 0, status: "waiting", message: "", key: null, thumbKey: null, final: false })));
+    setItems(
+      files.map((file) =>
+        file.size > MAX_BYTES
+          ? { file, progress: 0, status: "error", final: true, message: "This file is over 500 MB. Please choose a shorter video.", key: null, thumbKey: null } // Rejected at once, no retry
+          : { file, progress: 0, status: "waiting", message: "", key: null, thumbKey: null, final: false }
+      )
+    );
   }
 
   // Uploads one file in steps: get signed links, send the preview and the file, record it
@@ -179,7 +186,7 @@ export default function UploadPage() {
       update(index, { status: "error", message: "Upload failed. Tap Upload to retry." }); // Retry keeps the same keys
     }
   }
-
+  
   // Uploads everything that is not finished, a few files at a time
   async function handleUpload() {
     setBusy(true);

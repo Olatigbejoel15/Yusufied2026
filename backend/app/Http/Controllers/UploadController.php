@@ -10,7 +10,9 @@ use Illuminate\Support\Str;
 
 class UploadController extends Controller
 {
-    private const MAX_BYTES = 209715200; // 200 MB per file
+    // private const MAX_BYTES = 209715200; // 200 MB per file
+
+    private const MAX_BYTES = 524288000; // 500 MB per file
 
     // Allowed extensions and the content type each one is saved with
     private const TYPES = [
@@ -42,7 +44,7 @@ class UploadController extends Controller
         $request->validate([
             'guest_name' => 'nullable|string|max:100', // Name is optional
             'files' => 'required|array|max:50', // At least one file, 50 at most
-            'files.*' => 'file|mimes:jpg,jpeg,png,webp,mp4,mov|max:204800', // Each file max 200 MB (KB)
+            'files.*' => 'file|mimes:jpg,jpeg,png,webp,mp4,mov|max:512000', // Each file max 500 MB (KB)
         ]);
 
         $saved = []; // Collects the records we create
@@ -71,7 +73,9 @@ class UploadController extends Controller
     {
         $data = $request->validate([
             'filename' => 'required|string|max:255', // Original file name
-            'size' => 'required|integer|min:1|max:'.self::MAX_BYTES, // Bytes, 200 MB at most
+            'size' => 'required|integer|min:1|max:'.self::MAX_BYTES, // Bytes, 500 MB at most
+        ], [
+            'size.max' => 'This file is too large. The limit is 500 MB, so please choose a shorter video.', // Message the guest sees
         ]);
 
         $ext = strtolower(pathinfo($data['filename'], PATHINFO_EXTENSION)); // Extension from the name
