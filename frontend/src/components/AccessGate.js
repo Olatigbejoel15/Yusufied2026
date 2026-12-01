@@ -29,6 +29,20 @@ export default function AccessGate({ children, inline = false, title = "Enter th
     if (!hasApi) return; // Nothing to check without a backend
 
     async function check() {
+      // First ask the server whether a code is needed at all
+      try {
+        const res = await apiFetch("/settings");
+        if (res.ok) {
+          const settings = await res.json();
+          if (settings.requires_code === false) {
+            setStatus("open"); // No code needed: show the page straight away
+            return;
+          }
+        }
+      } catch (e) {
+        // Server unreachable: carry on, the check below shows the "offline" message
+      }
+
       const fromUrl = new URLSearchParams(window.location.search).get("code"); // Code from the QR link
       const candidate = fromUrl || getCode(); // Use the link's code first, otherwise the saved one
 
@@ -71,7 +85,7 @@ export default function AccessGate({ children, inline = false, title = "Enter th
   }
 
   if (!hasApi) return <>{children}</>; // Live site before the backend exists: pages show their own notices
-  if (status === "open") return <>{children}</>; // Code accepted: show the content
+  if (status === "open") return <>{children}</>; // Code accepted or not needed: show the content
 
   if (status === "checking") {
     return <Wrap className={`${space} text-center text-ink/60`}>Checking...</Wrap>;

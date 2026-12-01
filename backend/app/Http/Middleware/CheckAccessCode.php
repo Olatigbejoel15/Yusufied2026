@@ -10,7 +10,11 @@ class CheckAccessCode
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $expected = $this->clean(config('wedding.access_code')); // Real code from .env
+        if (! config('wedding.require_code')) { // Code check is switched off
+            return $next($request); // Let everyone through
+        }
+
+        $expected = $this->clean(config('wedding.access_code')); // Real code from the settings
         $given = $this->clean($request->header('X-Access-Code')); // Code sent by the website
 
         if ($expected === '' || ! hash_equals($expected, $given)) { // Block if no code is set or it differs
